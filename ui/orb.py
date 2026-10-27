@@ -12,22 +12,15 @@ Integración: orbe.set_estado(Estado.X) y orbe.set_nivel(0.0-1.0) (thread-safe).
 import math
 import random
 import sys
-from enum import Enum
 
 from PySide6.QtCore import QPointF, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
+from core.estados import Estado
+
 AMARILLO = QColor(255, 196, 40)
 AZUL = QColor(40, 150, 255)
-
-
-class Estado(Enum):
-    REPOSO = 0
-    ESCUCHANDO = 1
-    PENSANDO = 2
-    HABLANDO = 3
-
 
 def _lerp(a, b, t):
     return a + (b - a) * t
@@ -143,7 +136,7 @@ class Orbe(QWidget):
         # Ondas al escuchar
         for prog in self._ondas:
             w = QColor(col)
-            w.setAlpha(int(150 * (1 - prog)))
+            w.setAlpha(max(0, min(255, int(200 * (1 - prog)))))
             p.setPen(QPen(w, 2))
             p.setBrush(Qt.NoBrush)
             rr = r + prog * 70
