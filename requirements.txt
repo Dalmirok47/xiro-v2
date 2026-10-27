@@ -1,0 +1,10 @@
+PySide6
+ollama
+faster-whisper
+sounddevice
+numpy
+edge-tts
+pygame
+pyautogui
+pygetwindow
+pyyaml
