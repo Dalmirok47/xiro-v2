@@ -1,11 +1,12 @@
-import sys
-from datetime import datetime
+import os
+os.environ["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
 
-from PySide6.QtCore import QTimer
+import sys
+
 from PySide6.QtWidgets import QApplication
 
+from core.asistente import Asistente
 from core.bus import bus
-from core.estados import Estado
 from memory.store import Memoria
 from ui.orb import Orbe
 
@@ -14,21 +15,15 @@ def main():
     app = QApplication(sys.argv)
     orbe = Orbe()
     bus.suscribir("estado", orbe.set_estado)
+    bus.suscribir("nivel", orbe.set_nivel)
     orbe.show()
 
-    # --- Memoria: persiste aunque cierres y abras el programa ---
     memoria = Memoria()
     if not memoria.listar_usuarios():
         memoria.crear_usuario("Demo", "pruebas", "casual", "Responde corto y directo")
     usuario = memoria.listar_usuarios()[0]
-    memoria.guardar_hecho(usuario["id"], f"Arranque a las {datetime.now():%H:%M:%S}")
-    print(memoria.construir_prompt(usuario["id"]))
 
-    # --- Demo del ciclo de estados ---
-    for ms, est in ((2000, Estado.ESCUCHANDO), (5000, Estado.PENSANDO),
-                    (7500, Estado.HABLANDO), (10500, Estado.REPOSO)):
-        QTimer.singleShot(ms, lambda e=est: bus.emitir("estado", e))
-
+    Asistente(memoria, usuario["id"]).start()
     sys.exit(app.exec())
 
 
