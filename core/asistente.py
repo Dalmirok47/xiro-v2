@@ -59,6 +59,4 @@ class Asistente(threading.Thread):
     def procesar(self, comando, hablante):
         # TEMPORAL: repite lo que escuchó. Aquí se conectará el cerebro (Ollama + tools).
         self.memoria.guardar_mensaje(self.usuario_id, "user", comando)
-        respuesta = f"Escuché: {comando}"
-        self.memoria.guardar_mensaje(self.usuario_id, "assistant", respuesta)
-        hablante.decir(respuesta)
+       
