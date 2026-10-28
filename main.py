@@ -18,12 +18,8 @@ def main():
     bus.suscribir("nivel", orbe.set_nivel)
     orbe.show()
 
-    memoria = Memoria()
-    if not memoria.listar_usuarios():
-        memoria.crear_usuario("Demo", "pruebas", "casual", "Responde corto y directo")
-    usuario = memoria.listar_usuarios()[0]
-
-    Asistente(memoria, usuario["id"]).start()
+    # El usuario se registra por voz la primera vez; nada queda fijo en el código
+    Asistente(Memoria()).start()
     sys.exit(app.exec())
 
 

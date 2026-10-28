@@ -4,6 +4,9 @@ from datetime import datetime
 from pathlib import Path
 
 
+CAMPOS_PERFIL = ("nombre", "profesion", "tono", "instrucciones")
+
+
 def carpeta_datos() -> Path:
     base = os.environ.get("APPDATA") or str(Path.home())
     ruta = Path(base) / "Xiro"
@@ -56,6 +59,12 @@ class Memoria:
         )
         self.con.commit()
         return cur.lastrowid
+
+    def actualizar_usuario(self, usuario_id, campo, valor):
+        if campo not in CAMPOS_PERFIL:
+            raise ValueError(f"Campo no válido: {campo}")
+        self.con.execute(f"UPDATE usuarios SET {campo} = ? WHERE id = ?", (valor, usuario_id))
+        self.con.commit()
 
     def listar_usuarios(self):
         return self.con.execute("SELECT * FROM usuarios ORDER BY id").fetchall()
