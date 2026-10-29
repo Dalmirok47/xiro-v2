@@ -61,6 +61,7 @@ class Asistente(threading.Thread):
         oyente, hablante = cosas["oyente"], cosas["hablante"]
         self.oyente = oyente
         oyente.calibrar()
+        hilos[2].join(timeout=40)  # espera a que el cerebro esté cargado en la GPU
 
         usuarios = self.memoria.listar_usuarios()
         if usuarios:
@@ -152,6 +153,14 @@ class Asistente(threading.Thread):
         nuevo = detectar_cambio_nombre(comando)
         if nuevo:
             self._cambiar_nombre(nuevo, hablante)
+            return
+        # Órdenes frecuentes (abrir apps, volumen, música, captura) se resuelven en código
+        from core.atajos import intentar_atajo
+        respuesta = intentar_atajo(comando)
+        if respuesta is not None:
+            print(f"[atajo] {respuesta}")
+            self.cerebro.registrar_accion(comando, respuesta)
+            hablante.decir(respuesta)
             return
         t0 = time.time()
         respuesta, uso_tools = self.cerebro.responder(comando)
