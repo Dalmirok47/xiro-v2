@@ -1,10 +1,14 @@
 REGISTRO = {}
 
 
-def herramienta(funcion):
-    """Decorador: registra una función para que el modelo pueda usarla."""
-    REGISTRO[funcion.__name__] = funcion
-    return funcion
+def herramienta(funcion=None, *, datos=False):
+    """Decorador: registra una función para que el modelo pueda usarla.
+    datos=True: devuelve información que el modelo debe usar para armar su respuesta."""
+    def registrar(f):
+        f.devuelve_datos = datos
+        REGISTRO[f.__name__] = f
+        return f
+    return registrar(funcion) if funcion is not None else registrar
 
 
 def ejecutar(nombre, argumentos):
@@ -15,6 +19,8 @@ def ejecutar(nombre, argumentos):
     try:
         return str(funcion(**(argumentos or {})))
     except TypeError as e:
-        return f"Argumentos inválidos: {e}"
+        print(f"[tool] {nombre}: argumentos inválidos: {e}")
+        return f"No entendí bien los datos para {nombre}."
     except Exception as e:
-        return f"Error al ejecutar {nombre}: {e}"
+        print(f"[tool] {nombre} falló: {e}")
+        return f"No pude hacer eso, falló {nombre}."

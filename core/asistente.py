@@ -2,6 +2,7 @@ import threading
 import time
 import traceback
 
+import config
 from core.bus import bus
 from core.estados import Estado
 
@@ -10,9 +11,8 @@ _DESPEDIDAS = ("gracias", "adios", "chao", "hasta luego", "nada mas", "eso es to
 
 
 def es_despedida(texto):
-    import unicodedata
-    t = unicodedata.normalize("NFD", texto.lower())
-    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    from core.util import normalizar
+    t = normalizar(texto)
     return any(p in t for p in _DESPEDIDAS)
 
 
@@ -25,6 +25,9 @@ class Asistente(threading.Thread):
         self.usuario_id = None
         self.cerebro = None
         self.oyente = None
+        self.motor = None
+        self.trazas = None
+        self.extractor = None
         self.conversando_hasta = 0.0
 
     def _estado(self, estado):
@@ -32,8 +35,12 @@ class Asistente(threading.Thread):
 
     def run(self):
         # Se importa aquí para que la ventana abra rápido
-        from brain.cerebro import Cerebro, precargar
+        from agents.cerebro import Cerebro
         from core.onboarding import registrar_usuario
+        from engine.ollama_engine import Motor
+        from learning.trazas import Trazas
+        from memory.extractor import Extractor
+        from memory.semantica import Semantica
         from tools.apps import cargar_apps
         from voice.activacion import separar_activacion
         from voice.listener import Oyente
@@ -41,6 +48,8 @@ class Asistente(threading.Thread):
 
         self._estado(Estado.PENSANDO)  # orbe girando mientras carga todo
         t_ini = time.time()
+        self.motor = Motor()
+        print(f"[inicio] cerebro: {self.motor.modelo} | memoria: {self.motor.embeddings}")
         cosas = {}
 
         def cargar_oyente():
@@ -52,7 +61,7 @@ class Asistente(threading.Thread):
         # Todo lo lento carga a la vez, no una cosa tras otra
         hilos = [threading.Thread(target=cargar_oyente, daemon=True),
                  threading.Thread(target=cargar_hablante, daemon=True),
-                 threading.Thread(target=precargar, daemon=True),
+                 threading.Thread(target=self.motor.precargar, daemon=True),
                  threading.Thread(target=self._preparar_apps, args=(cargar_apps,), daemon=True)]
         for h in hilos:
             h.start()
@@ -61,18 +70,31 @@ class Asistente(threading.Thread):
         oyente, hablante = cosas["oyente"], cosas["hablante"]
         self.oyente = oyente
         oyente.calibrar()
-        hilos[2].join(timeout=40)  # espera a que el cerebro esté cargado en la GPU
+        hilos[2].join(timeout=90)  # espera a que el cerebro esté cargado en la GPU
+
+        problemas = self.motor.diagnostico()
+        for p in problemas:
+            print(f"[doctor] {p}")
+
+        semantica = Semantica(self.memoria, self.motor)
+        self.trazas = Trazas(self.memoria)
+        self.extractor = Extractor(self.memoria, semantica, self.motor)
+        self.extractor.start()
+
+        def crear_cerebro():
+            return Cerebro(self.memoria, semantica, self.motor, self.trazas, self.usuario_id)
 
         usuarios = self.memoria.listar_usuarios()
         if usuarios:
             self.usuario_id = usuarios[0]["id"]
-            nombre = usuarios[0]["nombre"]
-            self.cerebro = Cerebro(self.memoria, self.usuario_id)
+            self.cerebro = crear_cerebro()
             print(f"[inicio] listo en {time.time() - t_ini:.1f}s")
-            hablante.decir(f"Hola {nombre}, estoy listo.", cache=True)
+            hablante.decir(f"Hola {usuarios[0]['nombre']}, estoy listo.", cache=True)
         else:  # primera vez: se presenta y conoce a la persona por voz
             self.usuario_id = registrar_usuario(self.memoria, oyente, hablante)
-            self.cerebro = Cerebro(self.memoria, self.usuario_id)
+            self.cerebro = crear_cerebro()
+        if problemas:
+            hablante.decir("Ojo, tengo un problema con mi cerebro. Revisa la consola.")
         self._estado(Estado.REPOSO)
         print("[xiro] Listo. Di «Xiro» seguido de tu orden.")
 
@@ -149,25 +171,46 @@ class Asistente(threading.Thread):
             hablante.decir("Está bien, lo dejamos como estaba.")
 
     def procesar(self, comando, hablante):
+        from agents.atajos import intentar_atajo
         from core.onboarding import detectar_cambio_nombre
+        from learning.trazas import es_correccion
+
+        if es_correccion(comando):  # «te equivocaste»: lo anotamos para mejorar
+            self.trazas.marcar_ultima(self.usuario_id, "fallo")
+
         nuevo = detectar_cambio_nombre(comando)
         if nuevo:
             self._cambiar_nombre(nuevo, hablante)
             return
-        # Órdenes frecuentes (abrir apps, volumen, música, captura) se resuelven en código
-        from core.atajos import intentar_atajo
+        if "calibra" in comando.lower() and "micr" in comando.lower():
+            hablante.decir("Quédate en silencio un par de segundos.")
+            self.oyente.calibrar(2.0)
+            hablante.decir("Listo, micrófono calibrado.")
+            return
+
+        # 1) Operativo: órdenes frecuentes resueltas en código
+        t0 = time.time()
         respuesta = intentar_atajo(comando)
         if respuesta is not None:
             print(f"[atajo] {respuesta}")
             self.cerebro.registrar_accion(comando, respuesta)
+            self.trazas.registrar(self.usuario_id, comando, "atajo", "", respuesta,
+                                  (time.time() - t0) * 1000)
             hablante.decir(respuesta)
             return
-        t0 = time.time()
-        respuesta, uso_tools = self.cerebro.responder(comando)
-        print(f"[xiro] {respuesta}  ({time.time() - t0:.1f}s)")
+
+        # 2) Conversador o Razonador: el modelo
+        modo = self.cerebro.elegir_modo(comando)
+        if modo == "razonar":
+            hablante.decir("Déjame pensarlo un momento.", cache=True)
+            self._estado(Estado.PENSANDO)
+        respuesta, uso_tools = self.cerebro.responder(comando, modo)
+        print(f"[xiro] ({modo}) {respuesta}  ({time.time() - t0:.1f}s)")
         # Las órdenes de acción NO se guardan en el historial de conversación: si el
         # modelo ve "abre X -> Abriendo X" sin herramienta, aprende a decirlo sin hacerlo.
         if not uso_tools:
             self.memoria.guardar_mensaje(self.usuario_id, "user", comando)
             self.memoria.guardar_mensaje(self.usuario_id, "assistant", respuesta)
+            if config.MEMORIA_AUTOMATICA:
+                self.extractor.encolar(self.usuario_id, comando, respuesta)
         hablante.decir(respuesta)
